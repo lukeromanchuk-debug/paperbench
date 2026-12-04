@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paperbench · Free PDF, image & video tools</title>
+<meta name="description" content="Free PDF, image, video and audio tools that run in your browser: merge, compress, convert, edit, sign, remove backgrounds, trim videos, make GIFs, clean up voice recordings, record your screen, transcribe speech, upscale photos, compare PDFs, make QR codes and more. No uploads, no sign-up, no limits.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='2' width='22' height='28' rx='3' fill='%231e5a4a'/%3E%3Cpath d='M19 2v8h8' fill='%23ff5b35'/%3E%3Cpath d='M10 16h12M10 21h8' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=Inter:wght@400;500;600;700&family=Caveat:wght@600&family=Dancing+Script:wght@600&family=Great+Vibes&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <a href="#" id="home-link" class="brand" aria-label="Paperbench home">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect x="5" y="2" width="22" height="28" rx="3" class="b1"/><path d="M19 2v8h8" class="b2"/><path d="M10 16h12M10 21h8" class="b3"/></svg>
+    <span>Paperbench</span>
+  </a>
+  <nav id="catnav" class="catnav" aria-label="Tool categories"></nav>
+</header>
+
+<main>
+  <div id="home">
+    <section class="hero band">
+      <div class="hero-in">
+        <div class="hero-copy">
+          <h1>Every PDF, image and video tool you need. All free, no limits.</h1>
+          <p class="sub"><b id="tool-count">56</b> tools that run inside your browser. Your files never leave your device, so there is nothing to upload, no account and no daily cap.</p>
+          <label class="search">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+            <input id="search" type="search" placeholder="Find a tool: merge, compress, compare, noise, upscale…" aria-label="Search tools" autocomplete="off">
+          </label>
+        </div>
+        <figure class="hero-art" aria-hidden="true">
+          <svg viewBox="0 0 420 300">
+            <defs>
+              <linearGradient id="pg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#eef2f0"/></linearGradient>
+              <filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#04140f" flood-opacity=".35"/></filter>
+            </defs>
+            <g filter="url(#sh)">
+              <g transform="translate(62 46) rotate(-9)"><rect width="150" height="196" rx="8" fill="url(#pg)"/><path d="M22 34h90M22 50h106M22 66h70" stroke="#c9d4cf" stroke-width="7" stroke-linecap="round"/></g>
+              <g transform="translate(118 32) rotate(5)"><rect width="150" height="196" rx="8" fill="url(#pg)"/><rect x="20" y="24" width="110" height="62" rx="5" fill="#cfe3db"/><path d="M38 76l24-26 18 18 12-10 20 18" fill="none" stroke="#1e5a4a" stroke-width="5" stroke-linejoin="round"/><path d="M20 108h108M20 124h90M20 140h104" stroke="#c9d4cf" stroke-width="7" stroke-linecap="round"/></g>
+              <g transform="translate(190 64)"><rect width="168" height="214" rx="8" fill="#fff"/><path d="M126 0h34a8 8 0 0 1 8 8v34z" fill="#ff5b35"/><path d="M126 0v34a8 8 0 0 0 8 8h34" fill="#ffd2c4"/><rect x="20" y="22" width="78" height="14" rx="4" fill="#1e5a4a"/><path d="M20 58h128M20 76h112M20 94h124M20 112h88" stroke="#d3dcd8" stroke-width="7" stroke-linecap="round"/><path d="M24 168c10 0 14-24 24-24 7 0 0 22 7 22s7-11 14-11 7 8 18 8" fill="none" stroke="#1d3ea8" stroke-width="4" stroke-linecap="round"/><path d="M20 184h96" stroke="#9aa8a2" stroke-width="2"/></g>
+            </g>
+            <path d="M372 18v272" stroke="#fff" stroke-opacity=".55" stroke-width="2.5" stroke-dasharray="9 8"/>
+            <g transform="translate(352 196) rotate(-12)"><rect x="0" y="0" width="34" height="96" rx="7" fill="#ff5b35"/><rect x="5" y="8" width="24" height="30" rx="4" fill="#ff8a6c"/><path d="M4 0L17 -42 30 0z" fill="#e8eeeb"/><path d="M17 -42L30 0h-13z" fill="#c4cfca"/></g>
+          </svg>
+        </figure>
+      </div>
+    </section>
+
+    <div id="tools" class="tools band"></div>
+    <p id="no-results" class="band muted" hidden>No tool matches that search.</p>
+
+    <section class="why band">
+      <div class="why-in">
+        <h2>Why everything here is free</h2>
+        <div class="why-grid">
+          <div><h3>Your computer does the work</h3><p>Every tool runs as code inside this page. Files are read from your disk, changed in memory and saved back. No server ever sees them.</p></div>
+          <div><h3>No limits to sell</h3><p>Because there are no servers processing your files, there is no cost per task. That means no paywall, no watermarks, no file caps and no sign-up.</p></div>
+          <div><h3>Works on sensitive documents</h3><p>Contracts, IDs and medical letters stay private. Once the page has loaded you can even disconnect from the internet and keep working.</p></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="workspace" hidden></div>
+</main>
+
+<footer class="foot band">
+  <p><b>Paperbench</b> · free, private PDF, image, video and audio tools.</p>
+  <p class="muted">Built on open-source libraries: PDF.js (Apache 2.0), pdf-lib (MIT), SheetJS Community Edition (Apache 2.0), Mammoth (BSD-2), JSZip (MIT), Tesseract.js (Apache 2.0), Mediabunny (MPL 2.0), gifenc (MIT), heic2any (MIT), UPNG.js (MIT), ONNX Runtime Web (MIT), U²-Net (Apache 2.0), QR Code Generator by Kazuhiko Arase (MIT), jsQR (Apache 2.0), Transformers.js (Apache 2.0), OpenAI Whisper (MIT), Real-ESRGAN (BSD-3), RNNoise (BSD-3), rnnoise-wasm (Apache 2.0), jsdiff (BSD-3).</p>
+</footer>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script src="vendor/pdf-lib.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script type="importmap">{"imports":{"mediabunny":"./vendor/media/mediabunny.min.mjs"}}</script>
+<script type="module" src="js/app.js"></script>
+<script nomodule>document.body.insertAdjacentHTML('afterbegin','<p style="padding:16px;background:#ffe2d9">Please use a current browser (Chrome, Edge, Firefox or Safari) to run these tools.</p>')</script>
+</body>
+</html>
