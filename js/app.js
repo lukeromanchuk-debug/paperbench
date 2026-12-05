@@ -89,14 +89,32 @@ const I = {
 };
 
 /** Puts extra tools straight after a given tool, so related ones sit together. */
-const after = (list, id, extra, shift = 1) => { const i = list.findIndex(t => t.id === id) + shift; return [...list.slice(0, i), ...extra, ...list.slice(i)]; };
+const after = (list, id, extra, shift = 1) => { const i = list.findIndex(t => t.id === id); if (i < 0) return [...list, ...extra]; return [...list.slice(0, i + shift), ...extra, ...list.slice(i + shift)]; };
+// Newer tool modules load one by one, so a module that fails (old browser, missing file) only hides its own tools.
+const X = Object.fromEntries(await Promise.all(['scan', 'slides', 'grayscale', 'layout', 'redact', 'autoblur', 'av', 'tts'].map(n =>
+  import(`./tools/${n}.js`).then(m => {
+    if (m.css) document.head.append(h('style', { 'data-tools': n }, m.css));
+    return [n, m.tools || []];
+  }).catch(e => { console.error(`Tools in ${n}.js are unavailable:`, e); return [n, []]; }))));
+const byIdIn = (list, ...ids) => ids.flatMap(id => list.filter(t => t.id === id));
+let mediaTools = after(media.tools, 'trim-video', byIdIn(X.av, 'join-video'));
+mediaTools = after(mediaTools, 'resize-video', byIdIn(X.av, 'speed', 'add-audio'));
+mediaTools = after(mediaTools, 'convert-audio', [...voice.tools, ...byIdIn(X.av, 'loudness')], 0);
+mediaTools = after(mediaTools, 'join-audio', X.tts);
+let convertTools = after(convert.tools, 'pdf-to-excel', X.slides.filter(t => t.cat === 'from'));
+convertTools = after(convertTools, 'jpg-to-pdf', X.scan);
+convertTools = after(convertTools, 'excel-to-pdf', X.slides.filter(t => t.cat === 'to'));
 const TOOLS = [
-  ...organize.tools, ...optimize.tools, ...convert.tools, ...edit.tools, ...compare.tools, ...security.tools, ...after(image.tools, 'remove-bg', upscale.tools), ...create.tools, ...after(media.tools, 'convert-audio', voice.tools, 0), ...record.tools, ...captions.tools,
+  ...after(organize.tools, 'organize', X.layout.filter(t => t.cat === 'organize')),
+  ...after(optimize.tools, 'compress', X.grayscale),
+  ...convertTools,
+  ...after(edit.tools, 'page-numbers', X.layout.filter(t => t.cat === 'edit')), ...compare.tools, ...security.tools, ...X.redact,
+  ...after(after(image.tools, 'remove-bg', upscale.tools), 'redact-image', X.autoblur), ...create.tools, ...mediaTools, ...record.tools, ...captions.tools,
 ].filter(t => !(t.localOnly && CDN));
 const byId = Object.fromEntries(TOOLS.map(t => [t.id, t]));
 
 const icon = (t, size = 26) => {
-  const s = svg(I[t.icon] || I.edit, size);
+  const s = svg(I[t.icon] || t.iconSvg || I.edit, size);
   s.setAttribute('stroke-width', '1.8');
   return s;
 };
