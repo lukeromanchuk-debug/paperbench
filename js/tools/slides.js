@@ -3,7 +3,8 @@
 // as a background picture with the page's text taken out and put back as editable text boxes.
 // PowerPoint → PDF reads the .pptx in the browser and draws each slide on a canvas (see the second half).
 import { h, L, pdfjs, openRender, baseName, canvasBlob, loadScript, fmtSize, safeText } from '../core.js';
-import { choice } from '../ui.js';
+import { choice, checkbox } from '../ui.js';
+import { openPptx, loadSlide, drawSlide } from './pptx-render.js';
 import { PDF } from './organize.js';
 
 const fileSummary = files => h('ul', { class: 'file-list plain' }, files.map(f => h('li', { class: 'file-row' }, h('span', { class: 'file-name' }, h('b', {}, f.name), h('small', {}, fmtSize(f.size))))));
@@ -258,5 +259,104 @@ const pdfToPpt = {
   },
 };
 
-export const tools = [pdfToPpt];
+/* ---------------- PowerPoint → PDF ---------------- */
+const QUALITY = { standard: { dpi: 150, q: 0.88 }, high: { dpi: 220, q: 0.92 } };
+const SKIP_WORDS = { chart: 'charts', SmartArt: 'SmartArt graphics', ink: 'ink drawings', object: 'embedded objects', picture: 'some pictures in formats browsers can’t show' };
+
+async function renderSlide(pkg, s, dpi) {
+  const k = Math.min(dpi / 72, 6000 / Math.max(pkg.W, pkg.H));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(pkg.W * k)); c.height = Math.max(1, Math.round(pkg.H * k));
+  const info = await drawSlide(pkg, s, c.getContext('2d'), k);
+  return { canvas: c, info, k };
+}
+
+const pptToPdf = {
+  id: 'ppt-to-pdf', cat: 'to', name: 'PowerPoint to PDF', blurb: 'Turn PowerPoint slides into a PDF anyone can open.',
+  iconSvg: '<rect x="3" y="4" width="18" height="13" rx="1.5"/><path d="M12 17v3M8 20h8"/><path d="M9 14V8h2.5a2 2 0 0 1 0 4H9"/><path d="M15.5 8.5l2 1.5-2 1.5"/>',
+  accept: '.pptx,.ppsx,.potx,.pptm,.ppt', pickLabel: 'Choose a PowerPoint file', keywords: 'pptx ppt powerpoint slides presentation deck keynote convert export',
+  async setup(ctx) {
+    const f = ctx.files[0];
+    await loadScript('jszip.min.js', 'JSZip');
+    let pkg;
+    try { pkg = await openPptx(f); } catch (e) {
+      throw new Error(/\.ppt$/i.test(f.name) ? 'Old .ppt files can’t be read here. Open it in PowerPoint and save it as .pptx first.' : e.message);
+    }
+    if (!pkg.slides.length) throw new Error('This presentation has no slides.');
+    let quality = 'standard', hidden = false;
+    const slides = [];
+    for (let i = 0; i < pkg.slides.length; i++) slides.push(await loadSlide(pkg, i));
+    const nHidden = slides.filter(s => s.hidden).length;
+    const grid = h('div', { class: 'page-grid slide-grid' });
+    ctx.main.append(fileSummary([f]), grid);
+    ctx.side.append(
+      choice('ppt-quality', [
+        { value: 'standard', label: 'Standard', desc: 'Sharp on screen and in print, with a moderate file size.' },
+        { value: 'high', label: 'High quality', desc: 'Extra-sharp pictures and text for large prints. Bigger file.' },
+      ], quality, v => (quality = v)),
+      nHidden ? checkbox(`Include ${nHidden} hidden slide${nHidden > 1 ? 's' : ''}`, hidden, v => { hidden = v; grid.classList.toggle('show-hidden', v); }) : '',
+      h('p', { class: 'muted' }, 'Text stays searchable and selectable in the PDF. Fonts your computer doesn’t have are swapped for close matches. Old .ppt files must be saved as .pptx first.'));
+    ctx.setReady(true);
+    // thumbnails, one at a time
+    const aspect = `${pkg.W} / ${pkg.H}`;
+    const cards = slides.map((s, i) => {
+      const box = h('div', { class: 'pg-canvas' });
+      const card = h('div', { class: 'pg' + (s.hidden ? ' slide-hidden' : '') },
+        h('div', { class: 'pg-frame', style: { aspectRatio: aspect } }, box),
+        h('div', { class: 'pg-foot' }, h('span', { class: 'pg-num' }, s.hidden ? `${i + 1} · hidden` : String(i + 1))));
+      grid.append(card);
+      return box;
+    });
+    (async () => {
+      for (const [i, s] of slides.entries()) {
+        if (!ctx.alive()) return;
+        try { const { canvas } = await renderSlide(pkg, s, 180 * 72 / Math.max(pkg.W, pkg.H) * 1.5); cards[i].append(canvas); } catch (e) { console.warn(e); }
+      }
+    })();
+    ctx.action(async () => {
+      const { dpi, q } = QUALITY[quality];
+      const doc = await L.PDFDocument.create();
+      doc.setTitle(baseName(f.name));
+      const font = await doc.embedFont(L.StandardFonts.Helvetica);
+      const skipped = new Set();
+      const todo = slides.filter(s => hidden || !s.hidden);
+      for (const [n, s] of todo.entries()) {
+        if (!ctx.alive()) return null;
+        ctx.progress(`Slide ${n + 1} of ${todo.length}`, n / todo.length);
+        const { canvas, info, k } = await renderSlide(pkg, s, dpi);
+        info.skipped.forEach(x => skipped.add(x));
+        const img = await doc.embedJpg(await (await canvasBlob(canvas, 'image/jpeg', q)).arrayBuffer());
+        canvas.width = canvas.height = 0;
+        const page = doc.addPage([pkg.W, pkg.H]);
+        page.drawImage(img, { x: 0, y: 0, width: pkg.W, height: pkg.H });
+        // invisible text, so the PDF can be searched and copied from
+        for (const ln of info.text) {
+          const m = ln.m;
+          if (Math.abs(m.b) > 1e-3 * Math.abs(m.a) || Math.abs(m.c) > 1e-3 * Math.abs(m.d) || m.a <= 0 || m.d <= 0) continue;
+          const t = safeText(font, ln.text).trim();
+          if (!t) continue;
+          const x0 = (m.a * ln.x0 + m.c * ln.y + m.e) / k, x1 = (m.a * ln.x1 + m.c * ln.y + m.e) / k, y = (m.b * ln.x0 + m.d * ln.y + m.f) / k;
+          const hgt = ln.size * m.d / k, unit = font.widthOfTextAtSize(t, 1);
+          if (!unit || x1 <= x0) continue;
+          const size = Math.max(1, Math.min(hgt * 1.3, (x1 - x0) / unit));
+          page.drawText(t, { x: x0, y: pkg.H - y, size, font, opacity: 0 });
+        }
+      }
+      const blob = new Blob([await doc.save()], { type: 'application/pdf' });
+      const miss = [...skipped].map(x => SKIP_WORDS[x] || x);
+      return {
+        files: [{ name: baseName(f.name) + '.pdf', blob }],
+        note: miss.length ? `Some content couldn’t be drawn and was left out: ${miss.join(', ')}.` : null,
+      };
+    }, 'Convert to PDF');
+  },
+};
+
+export const css = `
+.slide-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)) }
+.slide-grid .pg-canvas canvas { max-width: 94%; max-height: 94%; box-shadow: 0 1px 4px rgb(0 0 0 / .2); background: #fff }
+.slide-grid .slide-hidden { opacity: .45 }
+.slide-grid.show-hidden .slide-hidden { opacity: 1 }
+`;
+export const tools = [pdfToPpt, pptToPdf];
 export { buildPptx };

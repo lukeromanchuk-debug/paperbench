@@ -382,6 +382,32 @@ function presetPath(name, w, h, adj) {
   }
   return { path: p, open: false };
 }
+/** The inner rectangle text is laid out in, for shapes where it differs from the bounding box: [l, t, r, b]. */
+function textRect(spPr, w, h) {
+  const prst = kid(spPr, 'prstGeom'), name = attr(prst, 'prst') || 'rect', adj = adjOf(prst), ss = Math.min(w, h);
+  const A = (k, d) => (adj[k] ?? d) / 100000;
+  switch (name) {
+    case 'ellipse': case 'flowChartConnector': case 'donut': case 'flowChartOr': case 'flowChartSummingJunction': case 'wedgeEllipseCallout': { const k = 0.1464; return [w * k, h * k, w * (1 - k), h * (1 - k)]; }
+    case 'diamond': case 'flowChartDecision': return [w / 4, h / 4, w * 3 / 4, h * 3 / 4];
+    case 'triangle': { const x = w * A('adj', 50000); return [x / 2, h / 2, (x + w) / 2, h]; }
+    case 'rtTriangle': return [w / 12, h * 7 / 12, w * 7 / 12, h * 11 / 12];
+    case 'roundRect': { const r = ss * A('adj', 16667) * 0.29289; return [r, r, w - r, h - r]; }
+    case 'hexagon': case 'octagon': { const o = ss * A('adj', name === 'hexagon' ? 25000 : 29289) / 2; return [o, o, w - o, h - o]; }
+    case 'pentagon': return [w * 0.2, h * 0.3, w * 0.8, h];
+    case 'star5': case 'star4': case 'star6': case 'star7': case 'star8': return [w * 0.31, h * 0.36, w * 0.69, h * 0.75];
+    case 'chevron': case 'homePlate': { const o = ss * A('adj', 50000); return [name === 'chevron' ? o : 0, 0, w - o / 2, h]; }
+    case 'parallelogram': case 'trapezoid': { const o = ss * A('adj', 25000) * 0.6; return [o, h * 0.1, w - o, h * 0.9]; }
+    case 'can': case 'flowChartMagneticDisk': { const e = Math.min(h / 2, ss * A('adj', 25000)); return [0, e, w, h - e / 2]; }
+    case 'cloud': case 'cloudCallout': return [w * 0.15, h * 0.2, w * 0.85, h * 0.8];
+    case 'plus': { const o = ss * A('adj', 25000); return [0, o, w, h - o]; }
+    case 'rightArrow': case 'leftArrow': case 'leftRightArrow': case 'notchedRightArrow': { const t = h * A('adj1', 50000); return [0, (h - t) / 2, w, (h + t) / 2]; }
+    case 'upArrow': case 'downArrow': { const t = w * A('adj1', 50000); return [(w - t) / 2, 0, (w + t) / 2, h]; }
+    case 'frame': { const t = ss * A('adj1', 12500); return [t, t, w - t, h - t]; }
+    case 'flowChartDocument': return [0, 0, w, h * 0.8];
+    case 'flowChartTerminator': return [h * 0.15, h * 0.15, w - h * 0.15, h * 0.85];
+    default: return null;
+  }
+}
 function custPath(geom, w, h) {
   const p = new Path2D();
   let open = true, any = false;
@@ -875,8 +901,13 @@ async function drawShape(g, el, cx) {
       bodyPr: [kid(kid(mas, 'txBody'), 'bodyPr'), kid(kid(lay, 'txBody'), 'bodyPr')].filter(Boolean),
       defaultColor: fontRef && colorChild(fontRef) ? colorOf(colorChild(fontRef), cx) : null,
     };
-    const txXf = xfrmOf(kid(el, 'txXfrm')) || xf;
-    await placed(g, { ...txXf, rot: xf.rot, flipH: xf.flipH, flipV: xf.flipV }, () => drawText(g, txBody, { x: 0, y: 0, w: txXf.w, h: txXf.h }, chain, cx, cx.info.text), { textUpright: true });
+    const own = xfrmOf(kid(el, 'txXfrm'));
+    let txXf = own || xf, box = { x: 0, y: 0, w: txXf.w, h: txXf.h };
+    const tr = !own && textRect(geomSrc, xf.w, xf.h);
+    if (tr) box = { x: tr[0], y: tr[1], w: tr[2] - tr[0], h: tr[3] - tr[1] };
+    // the text rectangle follows a flipped shape; a vertical flip turns the text frame by 180°, which mirrors it back in y
+    if (tr && xf.flipH !== xf.flipV) box.x = xf.w - box.x - box.w;
+    await placed(g, { ...txXf, rot: xf.rot, flipH: xf.flipH, flipV: xf.flipV }, () => drawText(g, txBody, box, chain, cx, cx.info.text), { textUpright: true });
   }
 }
 

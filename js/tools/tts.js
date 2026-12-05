@@ -319,7 +319,10 @@ const textToSpeech = {
       const n = cjk > t.length / 3 ? t.replace(/\s/g, '').length : (t.match(/\S+/g) || []).length;
       return `${n.toLocaleString()} ${cjk > t.length / 3 ? 'character' : 'word'}${n === 1 ? '' : 's'}`;
     };
-    const estimate = () => ta.value.replace(/\s+/g, ' ').length / 14.5 / o.speed; // about 14.5 characters a second, pauses included
+    const estimate = () => { // about 14.5 characters a second (6 for Japanese, Chinese and Korean), pauses included
+      const t = ta.value.replace(/\s+/g, ' '), cjk = (t.match(/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/g) || []).length;
+      return ((t.length - cjk) / 14.5 + cjk / 5.5) / o.speed;
+    };
     const update = () => {
       const n = ta.value.trim().length;
       count.textContent = n ? `${words()} · about ${fmtDur(estimate())} of speech${n > MAX_CHARS * 0.9 ? ` · limit ${MAX_CHARS.toLocaleString()} characters` : ''}` : 'Up to about 40 minutes of speech at a time.';
@@ -403,7 +406,10 @@ const textToSpeech = {
       const chunks = chunkText(text, L === 'ko' || L === 'ja' ? 120 : 300);
       if (!chunks.length) throw new Error('Type or paste some text.');
       const progress = (t, f) => ctx.progress(t, f);
-      const { parts, sr } = await synth(chunks, { ...o, lang: L, speed: 1.05 * o.speed }, { progress, alive: ctx.alive, n: chunks.length > 2 ? poolSize() : 1 });
+      const spoken = await synth(chunks, { ...o, lang: L, speed: 1.05 * o.speed }, { progress, alive: ctx.alive, n: chunks.length > 2 ? poolSize() : 1 })
+        .catch(e => { if (ctx.alive()) throw e; return null; }); // "Start over" was pressed
+      if (!spoken) return null;
+      const { parts, sr } = spoken;
       progress('Putting it together…', 0.96);
       const { buffer, times } = await assemble(parts, chunks, sr, o.pause);
       const blob = await encodeBuffer(buffer, o.fmt, o.kbps, p => progress(`Saving… ${Math.round(p * 100)}%`, 0.96 + p * 0.04));

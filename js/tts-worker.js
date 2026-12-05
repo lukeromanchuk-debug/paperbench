@@ -76,11 +76,9 @@ async function speak({ text, voice: vid, steps, speed }) {
   const T = ids.length;
   const idT = new ort.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, T]);
   const maskT = new ort.Tensor('float32', new Float32Array(T).fill(1), [1, 1, T]);
-  const tm = [performance.now()];
   const { duration } = await S.duration_predictor.run({ text_ids: idT, style_dp: st.dp, text_mask: maskT });
   const secs = duration.data[0] / speed;
   const { text_emb } = await S.text_encoder.run({ text_ids: idT, style_ttl: st.ttl, text_mask: maskT });
-  tm.push(performance.now());
   const sr = cfg.ae.sample_rate, chunk = cfg.ae.base_chunk_size * cfg.ttl.chunk_compress_factor;
   const dim = cfg.ttl.latent_dim * cfg.ttl.chunk_compress_factor;
   const wavLen = Math.max(1, Math.floor(secs * sr)), L = Math.ceil(wavLen / chunk);
@@ -94,10 +92,7 @@ async function speak({ text, voice: vid, steps, speed }) {
     });
     x = out.denoised_latent;
   }
-  tm.push(performance.now());
   const { wav_tts } = await S.vocoder.run({ latent: x });
-  tm.push(performance.now());
-  self.lastTimes = tm.slice(1).map((t, i) => Math.round(t - tm[i]));
   return wav_tts.data.slice(0, Math.min(wavLen, wav_tts.data.length));
 }
 
@@ -107,7 +102,7 @@ self.onmessage = async ({ data }) => {
     if (type === 'load') { await load(data.files); postMessage({ id, type: 'ready' }); return; }
     const t0 = performance.now();
     const wav = await speak(data);
-    postMessage({ id, type: 'audio', wav, sr: cfg.ae.sample_rate, ms: performance.now() - t0, times: self.lastTimes }, [wav.buffer]);
+    postMessage({ id, type: 'audio', wav, sr: cfg.ae.sample_rate, ms: performance.now() - t0 }, [wav.buffer]);
   } catch (e) {
     postMessage({ id, type: 'error', error: e?.message || String(e) });
   }
