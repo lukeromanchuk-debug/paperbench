@@ -2,7 +2,7 @@
 // Text is split into sentence groups; each group is spoken separately and joined with short pauses.
 import { h, ext, lib, CDN, fmtSize, loadScript, openRender, toast } from '../core.js';
 import { field, select, svg, checkbox } from '../ui.js';
-import { OUT, SR, encodeBuffer, normalize } from './media.js';
+import { OUT, SR, encodeBuffer } from './media.js';
 import { cuesFrom, toSrt } from './captions.js';
 
 const MAX_CHARS = 30000; // about 40 minutes of speech; longer texts need too much memory in one go
@@ -236,7 +236,19 @@ async function assemble(parts, chunks, sr, pause) {
   });
   const off = new OfflineAudioContext(1, Math.ceil(len * SR / sr), SR);
   const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
-  return { buffer: normalize(await off.startRendering(), 0.89), times };
+  return { buffer: level(await off.startRendering()), times };
+}
+
+/** Sets speech to a comfortable listening level (about −19 dBFS while talking) with a soft limit on peaks. */
+function level(buf) {
+  const d = buf.getChannelData(0), win = Math.round(buf.sampleRate * 0.05), rms = [];
+  for (let i = 0; i + win <= d.length; i += win) { let e = 0; for (let k = i; k < i + win; k++) e += d[k] * d[k]; rms.push(Math.sqrt(e / win)); }
+  const loud = rms.filter(r => r > 0.01).sort((a, b) => a - b);
+  if (!loud.length) return buf;
+  const talk = loud[Math.floor(loud.length * 0.6)];
+  const g = Math.min(8, 0.112 / talk); // −19 dBFS
+  for (let i = 0; i < d.length; i++) { const v = d[i] * g, a = Math.abs(v); d[i] = a <= 0.8 ? v : Math.sign(v) * (0.8 + 0.18 * Math.tanh((a - 0.8) / 0.18)); }
+  return buf;
 }
 
 /* ---------------- reading text from files ---------------- */
@@ -307,7 +319,7 @@ const textToSpeech = {
       const n = cjk > t.length / 3 ? t.replace(/\s/g, '').length : (t.match(/\S+/g) || []).length;
       return `${n.toLocaleString()} ${cjk > t.length / 3 ? 'character' : 'word'}${n === 1 ? '' : 's'}`;
     };
-    const estimate = () => ta.value.replace(/\s+/g, ' ').length / 12 / o.speed; // about 12 characters a second, pauses included
+    const estimate = () => ta.value.replace(/\s+/g, ' ').length / 14.5 / o.speed; // about 14.5 characters a second, pauses included
     const update = () => {
       const n = ta.value.trim().length;
       count.textContent = n ? `${words()} · about ${fmtDur(estimate())} of speech${n > MAX_CHARS * 0.9 ? ` · limit ${MAX_CHARS.toLocaleString()} characters` : ''}` : 'Up to about 40 minutes of speech at a time.';
