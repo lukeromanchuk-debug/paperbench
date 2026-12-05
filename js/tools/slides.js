@@ -353,7 +353,7 @@ const pptToPdf = {
 };
 
 export const css = `
-.slide-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)) }
+.slide-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); margin-top: 16px }
 .slide-grid .pg-canvas canvas { max-width: 94%; max-height: 94%; box-shadow: 0 1px 4px rgb(0 0 0 / .2); background: #fff }
 .slide-grid .slide-hidden { opacity: .45 }
 .slide-grid.show-hidden .slide-hidden { opacity: 1 }

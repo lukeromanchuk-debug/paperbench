@@ -962,11 +962,204 @@ async function drawFrame(g, el, cx) {
     const dRels = await cx.pkg.rels(drawingPath);
     return placed(g, { ...xf, rot: 0 }, () => drawTree(g, kid(drawing, 'spTree'), { ...cx, rels: dRels, kind: 'drawing' }));
   }
+  if (/chart$/.test(uri)) {
+    const part = cx.rels[rid(kid(gd, 'chart'), 'id')]?.target;
+    const space = part && await cx.pkg.xml(part);
+    const ok = space && await placed(g, { ...xf, rot: 0 }, () => drawChart(g, space, xf.w, xf.h, cx));
+    if (!ok) cx.info.skipped.add('chart');
+    return;
+  }
   if (/chart/.test(uri)) { cx.info.skipped.add('chart'); return; }
   const ole = kid(gd, 'oleObj');
   const pic = ole && (kid(ole, 'pic') || at(ole, 'embed') && null);
   if (pic) return placed(g, { ...xf, rot: 0, flipH: false, flipV: false }, () => drawPic(g, pic, { ...cx, kind: 'drawing' }).catch(() => {}));
   cx.info.skipped.add('object');
+}
+
+/* ---------------- charts (bar, column, line, area, pie and doughnut, from the values saved in the file) ---------------- */
+function niceScale(lo, hi, n = 5) {
+  if (hi === lo) { hi = lo + 1; }
+  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+  return { lo: Math.floor(lo / step) * step, hi: Math.ceil(hi / step - 1e-9) * step, step };
+}
+const fmtNum = v => (Math.abs(v) >= 1e6 ? +(v / 1e6).toFixed(1) + 'M' : Math.abs(v) >= 1e4 ? +(v / 1e3).toFixed(1) + 'K' : String(+v.toFixed(2)));
+function cache(el) { // numCache / strCache / numLit / strLit → values by index
+  const c = el && [...el.getElementsByTagName('*')].find(e => /^(numCache|strCache|numLit|strLit)$/.test(e.localName));
+  if (!c) return [];
+  const n = +attr(kid(c, 'ptCount'), 'val') || 0, out = new Array(n).fill(null);
+  for (const p of kids(c, 'pt')) out[+attr(p, 'idx')] = kid(p, 'v')?.textContent ?? null;
+  return out;
+}
+function drawChart(g, space, w, h, cx) {
+  g.save();
+  try { return chartBody(g, space, w, h, cx); } finally { g.restore(); }
+}
+function chartBody(g, space, w, h, cx) {
+  const chart = kid(space, 'chart'), plot = kid(chart, 'plotArea');
+  const groups = kids(plot).filter(e => /^(bar|line|area|pie|doughnut|bar3D|line3D|area3D|pie3D|scatter)Chart$/.test(e.localName));
+  if (!groups.length) return false;
+  const txt = at(space, 'txPr', 'p', 'pPr', 'defRPr');
+  const fs = (+attr(txt, 'sz') || 1000) / 100;
+  const face = fontStack(attr(kid(txt, 'latin'), 'typeface') || cx.theme.minor);
+  const ink = (txt && colorChild(kid(txt, 'solidFill')) && colorOf(colorChild(kid(txt, 'solidFill')), cx)) || { r: 0.35, g: 0.35, b: 0.35, a: 1 };
+  const spFill = fillOf(fillEl(kid(space, 'spPr')), cx);
+  if (spFill) { const p = new Path2D(); p.rect(0, 0, w, h); paintFill(g, spFill, p, w, h, cx.pkg); }
+  const accent = i => colorOf({ localName: 'schemeClr', getAttribute: () => `accent${(i % 6) + 1}`, children: i >= 6 ? [{ localName: 'lumMod', getAttribute: () => '60000' }] : [] }, cx);
+  let sIdx = 0;
+  const series = [];
+  for (const grp of groups) for (const ser of kids(grp, 'ser')) {
+    const i = +attr(kid(ser, 'idx'), 'val') || sIdx;
+    const sp = kid(ser, 'spPr');
+    const f = fillOf(fillEl(sp), cx), ln = kid(sp, 'ln');
+    const lnFill = ln ? fillOf(fillEl(ln), cx) : undefined;
+    series.push({
+      kind: grp.localName.replace(/3D|Chart/g, ''), grp, name: cache(kid(ser, 'tx'))[0] ?? `Series ${i + 1}`,
+      cats: cache(kid(ser, 'cat')), vals: cache(kid(ser, 'val') || kid(ser, 'yVal')).map(v => (v == null ? null : +v)),
+      color: (f?.type === 'solid' && f.color) || (lnFill?.type === 'solid' && lnFill.color) || accent(i), lineColor: lnFill === null ? null : (lnFill?.type === 'solid' && lnFill.color) || (f?.type === 'solid' && f.color) || accent(i),
+      lw: ln && attr(ln, 'w') ? pt(attr(ln, 'w')) : 2.25, smooth: attr(kid(ser, 'smooth'), 'val') === '1', marker: attr(at(ser, 'marker', 'symbol'), 'val') || (attr(kid(grp, 'marker'), 'val') === '1' && /line|scatter/.test(grp.localName) ? 'auto' : null),
+      pointFills: kids(ser, 'dPt').map(d => [+attr(kid(d, 'idx'), 'val'), fillOf(fillEl(kid(d, 'spPr')), cx)]),
+    });
+    sIdx++;
+  }
+  if (!series.length) return false;
+  g.font = `${fs}px ${face}`; g.fillStyle = css(ink); g.textBaseline = 'middle';
+  let top = fs * 0.6, bottom = h - fs * 0.6, left = fs * 0.6, right = w - fs * 0.6;
+  // title
+  const title = kid(chart, 'title');
+  const autoTitle = attr(kid(chart, 'autoTitleDeleted'), 'val') === '0' && series.length === 1;
+  if ((title && attr(kid(chart, 'autoTitleDeleted'), 'val') !== '1') || autoTitle) {
+    const t = (title ? [...title.getElementsByTagName('*')] : []).filter(e => e.localName === 't').map(e => e.textContent).join('') || (series.length === 1 ? series[0].name : '');
+    if (t) { g.font = `${fs * 1.4}px ${face}`; g.textAlign = 'center'; g.fillText(t, w / 2, top + fs * 0.7); top += fs * 2.2; g.font = `${fs}px ${face}`; }
+  }
+  // legend
+  const pie = /^(pie|doughnut)$/.test(series[0].kind);
+  const legend = kid(chart, 'legend');
+  if (legend) {
+    const pos = attr(kid(legend, 'legendPos'), 'val') || 'r';
+    const entries = pie ? (series[0].cats.length ? series[0].cats : series[0].vals.map((_, i) => String(i + 1))).map((c, i) => [c ?? '', pointColor(series[0], i, accent)]) : series.map(s => [s.name, s.kind === 'line' ? s.lineColor || s.color : s.color]);
+    const sw = fs * 0.8, gap = fs * 0.5;
+    const widths = entries.map(([t]) => sw + gap + g.measureText(String(t)).width);
+    g.textAlign = 'left';
+    if (pos === 'b' || pos === 't') {
+      const total = widths.reduce((a, b) => a + b + fs * 1.2, -fs * 1.2);
+      let x = (w - total) / 2;
+      const y = pos === 'b' ? bottom - fs * 0.6 : top + fs * 0.6;
+      entries.forEach(([t, c], i) => { g.fillStyle = css(c); g.fillRect(x, y - sw / 2, sw, sw); g.fillStyle = css(ink); g.fillText(String(t), x + sw + gap, y); x += widths[i] + fs * 1.2; });
+      if (pos === 'b') bottom -= fs * 1.8; else top += fs * 1.8;
+    } else {
+      const lw = Math.max(...widths);
+      const x = pos === 'l' ? left : right - lw;
+      let y = (top + bottom) / 2 - (entries.length - 1) * fs * 0.75;
+      for (const [t, c] of entries) { g.fillStyle = css(c); g.fillRect(x, y - sw / 2, sw, sw); g.fillStyle = css(ink); g.fillText(String(t), x + sw + gap, y); y += fs * 1.5; }
+      if (pos === 'l') left += lw + fs; else right -= lw + fs;
+    }
+  }
+  if (pie) {
+    const s = series[0], hole = s.kind === 'doughnut' ? (+attr(kid(s.grp, 'holeSize'), 'val') || 50) / 100 : 0;
+    const total = s.vals.reduce((a, v) => a + Math.max(0, v || 0), 0) || 1;
+    const r = Math.max(1, Math.min(right - left, bottom - top) / 2), ccx = (left + right) / 2, ccy = (top + bottom) / 2;
+    let a0 = -Math.PI / 2 + (+attr(kid(s.grp, 'firstSliceAng'), 'val') || 0) * Math.PI / 180;
+    s.vals.forEach((v, i) => {
+      const a1 = a0 + Math.max(0, v || 0) / total * Math.PI * 2;
+      const p = new Path2D(); p.arc(ccx, ccy, r, a0, a1); if (hole) p.arc(ccx, ccy, r * hole, a1, a0, true); else p.lineTo(ccx, ccy); p.closePath();
+      g.fillStyle = css(pointColor(s, i, accent)); g.fill(p); g.strokeStyle = '#fff'; g.lineWidth = 1; g.stroke(p);
+      a0 = a1;
+    });
+    return true;
+  }
+  const horizontal = series.some(s => s.kind === 'bar' && attr(kid(s.grp, 'barDir'), 'val') === 'bar');
+  const grouping = s => attr(kid(s.grp, 'grouping'), 'val') || 'clustered';
+  const stacked = series.some(s => /stacked/i.test(grouping(s)));
+  const percent = series.some(s => grouping(s) === 'percentStacked');
+  const nCat = Math.max(...series.map(s => Math.max(s.vals.length, s.cats.length)));
+  const cats = Array.from({ length: nCat }, (_, i) => series.find(s => s.cats[i] != null)?.cats[i] ?? String(i + 1));
+  let lo = 0, hi = 0;
+  if (stacked) for (let i = 0; i < nCat; i++) { let p = 0, n = 0; for (const s of series) { const v = s.vals[i] || 0; if (v > 0) p += v; else n += v; } const t = percent ? 1 : 1; hi = Math.max(hi, percent ? 1 : p * t); lo = Math.min(lo, percent ? 0 : n); }
+  else for (const s of series) for (const v of s.vals) if (v != null) { hi = Math.max(hi, v); lo = Math.min(lo, v); }
+  const valAx = kid(plot, 'valAx'), catAx = kid(plot, 'catAx') || kid(plot, 'dateAx');
+  const mn = at(valAx, 'scaling', 'min'), mx = at(valAx, 'scaling', 'max');
+  const pad = (hi - lo) * 0.05; // like PowerPoint, leave a little room above the tallest value
+  const sc = niceScale(mn ? +attr(mn, 'val') : lo < 0 ? lo - pad : lo, mx ? +attr(mx, 'val') : hi > 0 ? hi + pad : hi);
+  if (mn) sc.lo = +attr(mn, 'val'); if (mx) sc.hi = +attr(mx, 'val');
+  const showVal = valAx && attr(kid(valAx, 'delete'), 'val') !== '1', showCat = catAx && attr(kid(catAx, 'delete'), 'val') !== '1';
+  const axInk = ax => { const f = colorChild(kid(at(ax, 'txPr', 'p', 'pPr', 'defRPr'), 'solidFill')); return f ? colorOf(f, cx) : ink; };
+  const valInk = axInk(valAx), catInk = axInk(catAx);
+  const ticks = []; for (let v = sc.lo; v <= sc.hi + sc.step * 1e-6; v += sc.step) ticks.push(v);
+  const tickTxt = v => (percent ? Math.round(v * 100) + '%' : fmtNum(v));
+  if (!horizontal) {
+    if (showVal) left += Math.max(...ticks.map(v => g.measureText(tickTxt(v)).width)) + fs * 0.6;
+    if (showCat) bottom -= fs * 1.6;
+  } else {
+    if (showCat) left += Math.min((right - left) * 0.3, Math.max(...cats.map(c => g.measureText(String(c)).width)) + fs * 0.6);
+    if (showVal) bottom -= fs * 1.6;
+  }
+  const PW = right - left, PH = bottom - top;
+  if (PW <= 4 || PH <= 4) return true;
+  const vpos = v => (horizontal ? left + (v - sc.lo) / (sc.hi - sc.lo) * PW : bottom - (v - sc.lo) / (sc.hi - sc.lo) * PH);
+  // gridlines and value labels
+  const grid = kid(valAx, 'majorGridlines');
+  g.lineWidth = 0.75; g.strokeStyle = 'rgba(217,217,217,1)';
+  const gl = grid && lineOf(kid(kid(grid, 'spPr'), 'ln'), null, cx); if (gl) { g.strokeStyle = css(gl.color); g.lineWidth = gl.w; }
+  g.textAlign = horizontal ? 'center' : 'right';
+  for (const v of ticks) {
+    const p = vpos(v);
+    if (grid || !valAx) { g.beginPath(); if (horizontal) { g.moveTo(p, top); g.lineTo(p, bottom); } else { g.moveTo(left, p); g.lineTo(right, p); } g.stroke(); }
+    if (showVal) { g.fillStyle = css(valInk); horizontal ? g.fillText(tickTxt(v), p, bottom + fs * 0.9) : g.fillText(tickTxt(v), left - fs * 0.4, p); }
+  }
+  const band = (horizontal ? PH : PW) / nCat;
+  const cpos = i => (horizontal ? bottom - band * (i + 0.5) : left + band * (i + 0.5)); // horizontal bars list the first category at the bottom
+  if (showCat) {
+    g.textAlign = horizontal ? 'right' : 'center'; g.fillStyle = css(catInk);
+    const every = horizontal ? 1 : Math.max(1, Math.ceil(Math.max(...cats.map(c => g.measureText(String(c)).width)) * 1.2 / band));
+    cats.forEach((c, i) => { if (i % every) return; horizontal ? g.fillText(String(c), left - fs * 0.4, cpos(i)) : g.fillText(String(c), cpos(i), bottom + fs * 0.9); });
+  }
+  // axis line
+  g.strokeStyle = 'rgba(191,191,191,1)'; g.lineWidth = 0.75; g.beginPath();
+  const zero = vpos(Math.max(sc.lo, Math.min(sc.hi, 0)));
+  if (horizontal) { g.moveTo(zero, top); g.lineTo(zero, bottom); } else { g.moveTo(left, zero); g.lineTo(right, zero); } g.stroke();
+  // bars
+  const bars = series.filter(s => s.kind === 'bar');
+  if (bars.length) {
+    const gapW = (+attr(kid(bars[0].grp, 'gapWidth'), 'val') || 150) / 100;
+    const slots = stacked ? 1 : bars.length, bw = band / (slots + gapW);
+    const base = new Array(nCat).fill(0), neg = new Array(nCat).fill(0);
+    const totals = Array.from({ length: nCat }, (_, i) => bars.reduce((a, s) => a + Math.abs(s.vals[i] || 0), 0) || 1);
+    bars.forEach((s, si) => {
+      s.vals.forEach((v0, i) => {
+        if (v0 == null) return;
+        const v = percent ? v0 / totals[i] : v0;
+        let a, b;
+        if (stacked) { if (v >= 0) { a = base[i]; b = base[i] += v; } else { a = neg[i]; b = neg[i] += v; } } else { a = 0; b = v; }
+        const c0 = cpos(i) - band / 2 + bw * gapW / 2 + (stacked ? 0 : (horizontal ? slots - 1 - si : si) * bw);
+        const p0 = vpos(a), p1 = vpos(b);
+        g.fillStyle = css(pointColor(s, i, () => s.color));
+        if (horizontal) g.fillRect(Math.min(p0, p1), c0, Math.abs(p1 - p0), bw); else g.fillRect(c0, Math.min(p0, p1), bw, Math.abs(p1 - p0));
+      });
+    });
+  }
+  // lines and areas
+  const acc = new Array(nCat).fill(0);
+  for (const s of series.filter(x => x.kind === 'line' || x.kind === 'area' || x.kind === 'scatter')) {
+    const pts = s.vals.map((v, i) => { if (v == null) return null; const vv = stacked ? (acc[i] += v) : v; return [cpos(i), vpos(vv)]; }).filter(Boolean);
+    if (!pts.length) continue;
+    const p = new Path2D();
+    p.moveTo(...pts[0]);
+    for (let i = 1; i < pts.length; i++) {
+      if (s.smooth) { const p0 = pts[i - 2] || pts[i - 1], p1 = pts[i - 1], p2 = pts[i], p3 = pts[i + 1] || p2; p.bezierCurveTo(p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6, p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6, p2[0], p2[1]); }
+      else p.lineTo(...pts[i]);
+    }
+    if (s.kind === 'area') { const a = new Path2D(p); a.lineTo(pts[pts.length - 1][0], zero); a.lineTo(pts[0][0], zero); a.closePath(); g.fillStyle = css(s.color); g.fill(a); continue; }
+    if (s.lineColor) { g.strokeStyle = css(s.lineColor); g.lineWidth = s.lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(p); }
+    if (s.marker && s.marker !== 'none') { g.fillStyle = css(s.color); for (const [x, y] of pts) { g.beginPath(); g.arc(x, y, Math.max(2, s.lw * 1.2), 0, Math.PI * 2); g.fill(); } }
+  }
+  return true;
+}
+function pointColor(s, i, fallback) {
+  const own = s.pointFills.find(([k]) => k === i)?.[1];
+  if (own?.type === 'solid' && own.color) return own.color;
+  const vary = attr(kid(s.grp, 'varyColors'), 'val') !== '0' && /pie|doughnut/.test(s.kind);
+  return vary ? fallback(i) : s.color;
 }
 
 /* ---------------- tables ---------------- */

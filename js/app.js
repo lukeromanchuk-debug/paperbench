@@ -17,12 +17,12 @@ import * as compare from './tools/compare.js';
 
 const SECTIONS = [
   ['pdf', 'PDF', [
-    ['organize', 'Organize', 'Combine, split and rearrange pages'],
+    ['organize', 'Organize', 'Combine, split, rearrange and lay out pages'],
     ['optimize', 'Optimize', 'Make files smaller or fix them'],
     ['from', 'Convert from PDF', 'Turn PDFs into other formats'],
     ['to', 'Convert to PDF', 'Turn other files into PDFs'],
     ['edit', 'Edit, sign & compare', 'Write, sign, stamp and compare versions'],
-    ['security', 'Security', 'Lock and unlock files'],
+    ['security', 'Security', 'Lock, unlock and redact'],
   ]],
   ['images', 'Images', [
     ['img-opt', 'Shrink & convert', 'Smaller files, new sizes and formats'],
@@ -30,8 +30,8 @@ const SECTIONS = [
     ['img-make', 'Create', 'Make QR codes that never expire'],
   ]],
   ['media', 'Video & audio', [
-    ['video', 'Video', 'Trim, compress, convert and make GIFs'],
-    ['audio', 'Audio', 'Clean up, cut, convert and join sound'],
+    ['video', 'Video', 'Trim, join, speed up, compress and add music'],
+    ['audio', 'Audio', 'Clean up, level, cut, join, and turn text into speech'],
     CDN ? ['record', 'Captions', 'Burn subtitles into your videos'] : ['record', 'Record & caption', 'Record your screen, turn speech into text'],
   ]],
 ];
