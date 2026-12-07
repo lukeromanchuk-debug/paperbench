@@ -588,5 +588,5 @@ const excelToPdf = {
   },
 };
 
-export { Flow, fontsFor, pageText };
+export { Flow, fontsFor, pageText, buildDocx, xml as docxText };
 export const tools = [pdfToWord, pdfToExcel, pdfToImage, pdfToText, wordToPdf, excelToPdf, imgToPdf];

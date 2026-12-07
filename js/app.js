@@ -32,7 +32,7 @@ const SECTIONS = [
   ['media', 'Video & audio', [
     ['video', 'Video', 'Trim, join, speed up, compress and add music'],
     ['audio', 'Audio', 'Clean up, level, cut, join, and turn text into speech'],
-    CDN ? ['record', 'Captions', 'Burn subtitles into your videos'] : ['record', 'Record & caption', 'Record your screen, turn speech into text'],
+    CDN ? ['record', 'Notes & captions', 'Time-stamped notes, and subtitles for your videos'] : ['record', 'Record, notes & captions', 'Take notes, record your screen, turn speech into text'],
   ]],
 ];
 const CATS = SECTIONS.flatMap(([, , cats]) => cats);
@@ -91,7 +91,7 @@ const I = {
 /** Puts extra tools straight after a given tool, so related ones sit together. */
 const after = (list, id, extra, shift = 1) => { const i = list.findIndex(t => t.id === id); if (i < 0) return [...list, ...extra]; return [...list.slice(0, i + shift), ...extra, ...list.slice(i + shift)]; };
 // Newer tool modules load one by one, so a module that fails (old browser, missing file) only hides its own tools.
-const X = Object.fromEntries(await Promise.all(['scan', 'slides', 'grayscale', 'layout', 'redact', 'autoblur', 'av', 'tts'].map(n =>
+const X = Object.fromEntries(await Promise.all(['scan', 'slides', 'grayscale', 'layout', 'redact', 'autoblur', 'av', 'tts', 'notes'].map(n =>
   import(`./tools/${n}.js`).then(m => {
     if (m.css) document.head.append(h('style', { 'data-tools': n }, m.css));
     return [n, m.tools || []];
@@ -109,7 +109,7 @@ const TOOLS = [
   ...after(optimize.tools, 'compress', X.grayscale),
   ...convertTools,
   ...after(edit.tools, 'page-numbers', X.layout.filter(t => t.cat === 'edit')), ...compare.tools, ...security.tools, ...X.redact,
-  ...after(after(image.tools, 'remove-bg', upscale.tools), 'redact-image', X.autoblur), ...create.tools, ...mediaTools, ...record.tools, ...captions.tools,
+  ...after(after(image.tools, 'remove-bg', upscale.tools), 'redact-image', X.autoblur), ...create.tools, ...mediaTools, ...X.notes, ...record.tools, ...captions.tools,
 ].filter(t => !(t.localOnly && CDN));
 const byId = Object.fromEntries(TOOLS.map(t => [t.id, t]));
 

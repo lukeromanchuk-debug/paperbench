@@ -1,6 +1,6 @@
 # Paperbench: free PDF, image, video and audio tools that run in the browser
 
-69 tools (34 PDF, 15 image, 20 video, audio and recording) with no uploads, no accounts and no limits. Everything runs on the visitor's own device, so hosting is just static files and costs nothing.
+70 tools (34 PDF, 15 image, 21 video, audio, notes and recording) with no uploads, no accounts and no limits. Everything runs on the visitor's own device, so hosting is just static files and costs nothing.
 
 ## Tools
 
@@ -17,7 +17,7 @@
 | Video | Compress (by quality or to a target size such as 8/16/25 MB), Convert (MP4, WebM, MOV, MKV), Trim (lossless or frame-exact), Video to GIF, Video to MP3, Remove sound, Rotate, Resize & reshape (1:1, 4:5, 9:16, 16:9), Join videos (lossless when the clips match, otherwise re-encoded to one size, optional fades), Change speed (0.25× to 4×, voices keep their pitch), Add music or voiceover (mix or replace, loop, fades, music dips when people talk; the picture is copied untouched) |
 | Audio | Clean up voice (removes background noise with RNNoise, mains hum and rumble, evens out the volume; for sound files and the sound in videos, with a before/after preview), Convert (MP3, M4A, WebM/Opus, OGG, WAV), Cut audio (trim or remove a section, fades, volume, normalise), Join audio (gaps or crossfades), Make louder & even out (measures LUFS like streaming services, levels quiet and loud passages, peak limiter; for sound files and videos), Text to speech (31 languages, 10 voices, offline; type, paste or open TXT, Word or PDF; MP3/M4A/WAV and matching subtitles) |
 | Images: create | QR code generator (links, text, Wi-Fi, contact cards, email, phone, SMS; colours, dot and corner shapes, logo, label; PNG, JPG or SVG; every code is test-scanned before you save it) |
-| Record & caption | Screen recorder (screen, screen with camera bubble, camera, or voice only; microphone and tab/system sound; pause; MP4/WebM/MP3), Transcribe (speech to TXT, SRT and VTT with OpenAI Whisper, 19 languages or auto-detect, or translate into English), Add subtitles (make captions automatically or load an SRT/VTT, edit them, burn them into the video in three styles) |
+| Record, notes & captions | Notetaker for hearings (typed notes stamped with the time you started typing; who is speaking, objections, exhibits, rulings and important points with one key; recesses; search; saved on the device every few seconds and picked up again after a crash; optional recording, off by default, saved every two seconds; Word, PDF and text exports with a key-moments list; an automatic transcript with the notes woven in, which can be stopped and carried on), Screen recorder (screen, screen with camera bubble, camera, or voice only; microphone and tab/system sound; pause; MP4/WebM/MP3), Transcribe (speech to TXT, SRT and VTT with OpenAI Whisper, 19 languages or auto-detect, or translate into English), Add subtitles (make captions automatically or load an SRT/VTT, edit them, burn them into the video in three styles) |
 
 ## Run it locally
 
@@ -40,9 +40,17 @@ It is plain static files, so any of these work:
 
 Transcription uses Whisper base (about 77 MB), run by Transformers.js in a web worker. The whole model is included in `vendor/models/onnx-community/whisper-base/`, so transcription works offline and nothing is fetched from anywhere else. The audio never leaves the device.
 
+Long recordings are read and transcribed ten minutes at a time, so a hearing several hours long needs no more memory than a short one. On a typical laptop transcription takes roughly a third to the whole length of the recording.
+
 If you choose "Detect automatically", the language is worked out from the first 30 seconds and used for the whole file. Pick the language yourself if a recording starts with music or with a different language.
 
 **Cloudflare Pages** refuses files over 25 MiB, and four files are bigger: the Whisper decoder (`vendor/models/onnx-community/whisper-base/onnx/decoder_model_merged_quantized.onnx`, 54 MB), the ONNX Runtime build Transformers.js uses (`vendor/whisper/ort-wasm-simd-threaded.asyncify.wasm`, 27 MB) and two Supertonic weight files (`vendor/models/supertonic-3/onnx/*.onnx_data`, 42 and 44 MB). GitHub Pages and Netlify have no such limit, so the simplest fix is to host there. On Cloudflare, those three tools (Transcribe, automatic captions, Text to speech) will not work unless the files are hosted somewhere else.
+
+## Notetaker storage
+
+The Notetaker keeps sessions (notes, and the recording in two-second pieces) in the browser's IndexedDB on that device, and asks the browser to keep them even when space runs low. Nothing is uploaded. Clearing the site's browsing data deletes them, so download a copy after each session. If a page is opened in a private window that refuses storage, the notes are kept in memory and the page says so.
+
+Recording in court is often forbidden without the judge's permission; the tool leaves recording off unless the person ticks that they have permission.
 
 ## How it is built
 

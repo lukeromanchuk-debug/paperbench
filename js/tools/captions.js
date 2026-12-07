@@ -76,39 +76,52 @@ function plainText(chunks, stamps) {
 }
 
 /* ---------------- speech recognition ---------------- */
-/** Audio as 16 kHz mono, streamed so long recordings don't need gigabytes of memory. */
-async function audio16k(file, onProgress) {
-  const RATE = 16000;
-  try {
-    const m = await probe(file); need(m, 'audio');
+const RATE = 16000, BLOCK = 600 * RATE; // work through long recordings ten minutes at a time
+
+/** 16 kHz mono sound in pieces of up to ten minutes, decoded only as it is needed, so a recording
+ *  several hours long never has to fit in memory at once. Starts `from` seconds in. */
+async function* sound16k(file, from = 0) {
+  let m = null;
+  try { m = await probe(file); need(m, 'audio'); } catch (e) { if (/no sound/.test(e.message)) throw e; m = null; }
+  if (m) {
+    let readable = false;
     const sink = new m.M.AudioBufferSink(m.a);
-    let out = new Float32Array(Math.ceil((m.duration + 1) * RATE)), n = 0, pos = 0;
-    for await (const { buffer } of sink.buffers()) {
-      const r = buffer.sampleRate, ch = buffer.numberOfChannels, len = buffer.length, step = r / RATE;
-      const chans = Array.from({ length: ch }, (_, i) => buffer.getChannelData(i));
-      const box = Math.max(1, Math.round(step)); // simple low-pass before thinning out
-      for (; pos < len; pos += step) {
-        const i0 = Math.floor(pos);
-        let v = 0, cnt = 0;
-        for (let k = Math.max(0, i0 - (box >> 1)); k < Math.min(len, i0 + box - (box >> 1)); k++) { for (let c = 0; c < ch; c++) v += chans[c][k]; cnt += ch; }
-        if (n >= out.length) { const grown = new Float32Array(out.length * 1.5 | 0); grown.set(out); out = grown; }
-        out[n++] = cnt ? v / cnt : 0;
+    let out = new Float32Array(BLOCK), n = 0, pos = 0, started = false;
+    try {
+      for await (const { buffer, timestamp } of sink.buffers(from > 0 ? from : undefined)) {
+        const r = buffer.sampleRate, ch = buffer.numberOfChannels, len = buffer.length, step = r / RATE;
+        if (!started) { started = true; pos = Math.max(0, (from - timestamp) * r); yield { start: Math.max(from, timestamp), total: m.duration }; }
+        readable = true;
+        const chans = Array.from({ length: ch }, (_, i) => buffer.getChannelData(i));
+        const box = Math.max(1, Math.round(step)), half = box >> 1; // simple low-pass before thinning out
+        for (; pos < len; pos += step) {
+          const i0 = Math.floor(pos), k1 = Math.min(len, i0 + box - half);
+          let v = 0, cnt = 0;
+          for (let k = Math.max(0, i0 - half); k < k1; k++) { for (let c = 0; c < ch; c++) v += chans[c][k]; cnt += ch; }
+          out[n++] = cnt ? v / cnt : 0;
+          if (n === BLOCK) { yield { audio: out }; out = new Float32Array(BLOCK); n = 0; }
+        }
+        pos -= len;
       }
-      pos -= len;
-      onProgress?.(Math.min(1, n / RATE / Math.max(1, m.duration)));
+      if (!started) yield { start: from, total: m.duration };
+      if (n) yield { audio: out.subarray(0, n) };
+      return;
+    } catch (e) {
+      if (readable) throw e;
+      console.warn('streaming decode failed, using the browser decoder', e);
     }
-    if (!n) throw new Error('empty');
-    return out.subarray(0, n);
-  } catch (e) {
-    if (/no sound/.test(e.message)) throw e;
-    const buf = await decodeAudio(file); // the browser's own decoder handles a few more formats
-    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * RATE), RATE);
-    const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
-    return (await off.startRendering()).getChannelData(0);
   }
+  const buf = await decodeAudio(file); // the browser's own decoder handles a few more formats
+  const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * RATE)), RATE);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const all = (await off.startRendering()).getChannelData(0);
+  const s0 = Math.min(all.length, Math.round(from * RATE));
+  yield { start: s0 / RATE, total: buf.duration };
+  for (let i = s0; i < all.length; i += BLOCK) yield { audio: all.slice(i, Math.min(all.length, i + BLOCK)) };
 }
-/** Pieces of up to 28 s, cut at the quietest moment near the end so words aren't split. Silent pieces are skipped. */
-function segmentsFor(a, RATE = 16000) {
+
+/** Cut points every 28 s or less, at the quietest moment near the end so words aren't split. */
+function cutsFor(a) {
   const segs = [], max = 28 * RATE, win = RATE / 10;
   let start = 0;
   while (a.length - start > max) {
@@ -119,8 +132,21 @@ function segmentsFor(a, RATE = 16000) {
     }
     segs.push([start, best]); start = best;
   }
-  if (a.length - start > RATE * 0.3) segs.push([start, a.length]);
-  return segs.filter(([s, e]) => { let sum = 0, cnt = 0; for (let i = s; i < e; i += 8) { sum += a[i] * a[i]; cnt++; } return Math.sqrt(sum / Math.max(1, cnt)) > 0.004; });
+  if (a.length > start) segs.push([start, a.length]);
+  return segs;
+}
+const rms = (a, s, e) => { let sum = 0, cnt = 0; for (let i = s; i < e; i += 8) { sum += a[i] * a[i]; cnt++; } return Math.sqrt(sum / Math.max(1, cnt)); };
+/** Quiet, far-away voices (a room microphone) are lifted a little, so they aren't mistaken for silence. */
+function lift(a) {
+  const win = RATE / 10, levels = [];
+  for (let i = 0; i + win <= a.length; i += win) levels.push(rms(a, i, i + win));
+  if (!levels.length) return a;
+  levels.sort((x, y) => x - y);
+  const p90 = levels[Math.floor(levels.length * 0.9)];
+  const g = p90 > 0 ? Math.min(4, 0.05 / p90) : 1;
+  if (g <= 1.05) return a;
+  for (let i = 0; i < a.length; i++) a[i] = Math.max(-1, Math.min(1, a[i] * g));
+  return a;
 }
 
 /** "fr" → "French", using the browser's own list of language names. */
@@ -128,37 +154,78 @@ function langName(code) { try { return new Intl.DisplayNames(['en'], { type: 'la
 
 let worker = null;
 function getWorker() { return worker ||= new Worker(new URL('../whisper-worker.js', import.meta.url), { type: 'module' }); }
-/** Runs Whisper over a file. Calls onSegment with each new batch of timed phrases as they are recognised. */
-async function transcribe(file, { language, task, progress, onSegment, alive }) {
-  progress('Reading the sound…', 0);
-  const a = await audio16k(file, p => progress('Reading the sound…', p * 0.05));
-  const dur = a.length / 16000, segs = segmentsFor(a);
-  if (!segs.length) throw new Error('No speech was found: the sound is silent or very quiet.');
-  const w = getWorker(), chunks = [];
+const stopWorker = () => { worker?.terminate(); worker = null; };
+/** One piece through Whisper. Resolves with the language and the timed phrases (times within the piece). */
+function whisperPiece(audio, segments, { language, task, alive, onLoad, onLanguage, onSegment }) {
+  const w = getWorker();
   return new Promise((resolve, reject) => {
-    const stopWatch = setInterval(() => { if (!alive()) { cleanup(); worker?.terminate(); worker = null; reject(new Error('Cancelled')); } }, 500);
+    const chunks = [];
+    const stopWatch = setInterval(() => { if (!alive()) { cleanup(); stopWorker(); reject(new Error('Cancelled')); } }, 500);
     const cleanup = () => { clearInterval(stopWatch); w.onmessage = w.onerror = null; };
-    w.onerror = e => { cleanup(); worker?.terminate(); worker = null; reject(new Error('The speech model could not start. ' + (e.message || ''))); };
+    w.onerror = e => { cleanup(); stopWorker(); reject(new Error('The speech model could not start. ' + (e.message || ''))); };
     w.onmessage = ({ data: d }) => {
-      if (d.type === 'load') progress(d.loaded < d.total ? `Loading the speech model… ${fmtSize(d.loaded)} of ${fmtSize(d.total)}` : 'Preparing the speech model…', 0.05 + 0.1 * d.loaded / d.total);
-      else if (d.type === 'ready') progress(`Listening… 0:00 of ${fmtTime(dur, false)}`, 0.15);
-      else if (d.type === 'language') { chunks.language = d.language; progress(`Heard ${langName(d.language)}. Listening… 0:00 of ${fmtTime(dur, false)}`, 0.15); }
+      if (d.type === 'load') onLoad?.(d.loaded, d.total);
+      else if (d.type === 'language') { language = d.language; onLanguage?.(language); }
       else if (d.type === 'segment') {
         const add = d.chunks.map(c => ({ start: d.offset + c.start, end: d.offset + Math.min(c.end, d.len), text: c.text }));
-        chunks.push(...add); onSegment?.(add);
-        const done = d.offset + d.len;
-        progress(`${chunks.language ? langName(chunks.language) + " · " : ""}Listening… ${fmtTime(done, false)} of ${fmtTime(dur, false)}`, 0.15 + 0.85 * done / dur);
-      } else if (d.type === 'done') { cleanup(); resolve(chunks); }
+        chunks.push(...add); onSegment?.(add, d.offset + d.len);
+      } else if (d.type === 'done') { cleanup(); resolve({ language, chunks }); }
       else if (d.type === 'error') {
-        cleanup(); worker?.terminate(); worker = null;
+        cleanup(); stopWorker();
         reject(new Error(/fetch|404|Could not locate|load model/i.test(d.message)
           ? 'The speech model could not be loaded. If you host this site yourself, upload the vendor/models folder too, or allow the page to reach huggingface.co.'
           : 'Speech recognition failed: ' + d.message));
       }
     };
-    const audio = a.slice(); // a copy we can hand over to the worker
-    w.postMessage({ type: 'run', audio, segments: segs, language, task }, [audio.buffer]);
+    w.postMessage({ type: 'run', audio, segments, language, task }, [audio.buffer]);
   });
+}
+
+/** Runs Whisper over a file, ten minutes at a time. Calls onSegment with each new batch of timed phrases,
+ *  and onPiece({ upto, chunks, language }) each time everything before `upto` seconds is finished,
+ *  so a caller can keep its place and carry on later with `from`. */
+export async function transcribe(file, { language, task, progress, onSegment, onPiece, alive, from = 0 }) {
+  progress('Reading the sound…', 0);
+  const src = sound16k(file, from);
+  const head = (await src.next()).value;
+  const dur = Math.max(0.1, head.total || 0), all = [];
+  let at = head.start, carry = new Float32Array(0), heard = false, lang = language;
+  const say = done => progress(`${lang ? langName(lang) + ' · ' : ''}Listening… ${fmtTime(done, false)} of ${fmtTime(dur, false)}`, 0.05 + 0.95 * Math.min(1, done / dur));
+  let next = await src.next();
+  while (!next.done) {
+    const piece = next.value.audio;
+    if (!alive()) throw new Error('Cancelled');
+    next = await src.next(); // read ahead, to know whether this is the last piece
+    const last = next.done;
+    const a = new Float32Array(carry.length + piece.length); a.set(carry); a.set(piece, carry.length);
+    const cuts = cutsFor(a), use = last ? cuts : cuts.slice(0, -1);
+    const end = use.length ? use.at(-1)[1] : 0;
+    carry = a.slice(end);
+    if (end) {
+      const body = lift(a.slice(0, end));
+      const keep = use.filter(([s, e]) => e - s > RATE * 0.3 && rms(body, s, e) > 0.004);
+      let got = [];
+      if (keep.length) {
+        heard = true;
+        const r = await whisperPiece(body, keep, {
+          language: lang, task, alive,
+          onLoad: (l, t) => progress(l < t ? `Loading the speech model… ${fmtSize(l)} of ${fmtSize(t)}` : 'Preparing the speech model…', 0.05 * l / t),
+          onLanguage: l => { lang = l; all.language = l; say(at); },
+          onSegment: (add, upto) => { const moved = add.map(c => ({ ...c, start: c.start + at, end: c.end + at })); onSegment?.(moved); say(at + upto); },
+        });
+        lang = r.language || lang;
+        got = r.chunks.map(c => ({ ...c, start: c.start + at, end: c.end + at }));
+        all.push(...got);
+      }
+      at += end / RATE;
+      all.language = lang;
+      await onPiece?.({ upto: at, chunks: got, language: lang });
+      say(at);
+    }
+  }
+  if (!heard && !from) throw new Error('No speech was found: the sound is silent or very quiet.');
+  all.language = lang;
+  return all;
 }
 const langPicker = o => field('Language spoken', select(LANGS, o.language, v => (o.language = v)), 'Whisper works best with English. Other languages work too, with a few more mistakes.');
 
